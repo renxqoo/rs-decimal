@@ -1,0 +1,9 @@
+[package]
+name = "rs-decimal-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+astro-float-num = { version = "0.3.7", default-features = false, features = ["std"] }
+bigdecimal = "0.4.11"
+num-integer = "0.1"

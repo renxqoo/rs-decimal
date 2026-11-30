@@ -1,0 +1,15 @@
+[package]
+name = "rs-decimal-napi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", default-features = false, features = ["napi8"] }
+napi-derive = "3"
+rs-decimal-core = { path = "../decimal-core" }
+
+[build-dependencies]
+napi-build = "2"

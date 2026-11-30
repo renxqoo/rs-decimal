@@ -1,0 +1,21 @@
+{
+  "name": "rs-decimal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "scripts": {
+    "build": "bun scripts/build-native.js",
+    "test": "bun test test",
+    "test:upstream": "bun --no-env-file decimal.js/test/test.js",
+    "bench": "bun scripts/bench.js"
+  },
+  "devDependencies": {
+    "decimal.js": "10.6.0"
+  }
+}

@@ -1,0 +1,5 @@
+/target/
+/node_modules/
+/rs-decimal.node
+/rs-decimal.wasm
+/decimal.js/
