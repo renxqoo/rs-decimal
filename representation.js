@@ -6,6 +6,12 @@ const maxWords = Math.ceil(10000 / wordWidth) + 1;
 const tag = "[object Decimal]";
 const data = (object, key) => Object.getOwnPropertyDescriptor(object, key)?.value;
 
+export function endOfSignificantDigits(text) {
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 48) end--;
+  return end;
+}
+
 export function components(text) {
   const negative = text.startsWith("-");
   const unsigned = negative ? text.slice(1) : text;
@@ -18,7 +24,7 @@ export function components(text) {
   const first = coefficient.search(/[1-9]/);
   if (first === -1) return { negative, digits: "0", exponent: 0 };
   const exponent = (point === -1 ? unsigned.length : point) - first - 1;
-  return { negative, digits: coefficient.slice(first).replace(/0+$/, ""), exponent };
+  return { negative, digits: coefficient.slice(first, endOfSignificantDigits(coefficient)), exponent };
 }
 
 export function coefficientWords(text) {
@@ -62,7 +68,7 @@ export function foreignDecimalText(value) {
   const prefix = sign < 0 ? "-" : "";
   if (digits === "0" && exponent === 0) return prefix + "0";
   if (digits[0] === "0") return undefined;
-  digits = digits.replace(/0+$/, "");
+  digits = digits.slice(0, endOfSignificantDigits(digits));
   return prefix + digits[0] + "." + digits.slice(1) + "e" + exponent;
 }
 

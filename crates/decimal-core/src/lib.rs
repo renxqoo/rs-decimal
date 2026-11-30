@@ -1,6 +1,7 @@
 mod billing;
 mod division;
 mod extended;
+mod sine;
 
 pub use billing::{ChargeError, calculate_charge_atoms};
 pub use extended::{extended, hypot};

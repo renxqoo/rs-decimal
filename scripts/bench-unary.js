@@ -7,7 +7,8 @@ import Reference from "decimal.js";
 const moduleUrl = process.env.RS_DECIMAL_BENCH_MODULE
   ? pathToFileURL(resolve(process.env.RS_DECIMAL_BENCH_MODULE)) : new URL("../index.js", import.meta.url);
 const { default: Decimal } = await import(moduleUrl.href);
-const profile = process.argv.includes("--profile");
+const slowPaths = process.argv.includes("--slow-paths");
+const profile = slowPaths || process.argv.includes("--profile");
 const native = profile ? createRequire(moduleUrl)("./rs-decimal.node") : undefined;
 
 const prior = Array.from({ length: 256 }, (_, index) => "0." + (295600 + 953 * index));
@@ -41,7 +42,53 @@ function measure(inputs, count, run, expected) {
   return samples.sort((a, b) => a - b)[2];
 }
 
-for (const [kind, inputs, count] of cases) {
+function latency(inputs, expected, run) {
+  for (const input of inputs) run(input);
+  const repeats = 8;
+  const samples = [];
+  for (let pass = 0; pass < 5; pass++) {
+    for (let i = 0; i < inputs.length; i++) {
+      let result;
+      const start = performance.now();
+      for (let repeat = 0; repeat < repeats; repeat++) result = run(inputs[i]);
+      samples.push((performance.now() - start) * 1_000 / repeats);
+      assert.equal(result, expected[i], inputs[i]);
+    }
+  }
+  samples.sort((a, b) => a - b);
+  return Object.fromEntries([50, 95, 99].map((p) => ["p" + p, samples[Math.ceil(samples.length * p / 100) - 1]]));
+}
+
+if (slowPaths) {
+  const count = 128;
+  const WorkingReference = Reference.clone({ precision: 120 });
+  const pi = new WorkingReference(0).acos().times(2);
+  const inputs = (generate) => Array.from({ length: count }, (_, i) => generate(i + 1));
+  const cases = [
+    ["near-sine-zero", "sin", 20, inputs((i) => pi.times(i + 40).plus(`1.${990 + i}e-18`).toFixed(65))],
+    ["large-angle", "sin", 20, inputs((i) => `${13 * i + 41}.187263512930382735e+8`)],
+    ["very-large-angle", "sin", 20, inputs((i) => `${13 * i + 41}.187263512930382735e+${[60, 240, 850][i % 3]}`)],
+    ["precision-64", "sin", 64, inputs((i) => `${i + 1}.${longFraction(i)}`)],
+    ["precision-64", "sqrt", 64, inputs((i) => `${i + 1}.${longFraction(i)}`)],
+  ];
+  for (const [kind, method, precision, inputs] of cases) {
+    const D = Decimal.clone({ precision });
+    const R = Reference.clone({ precision });
+    const prepared = inputs.map((input) => new D(input));
+    const expected = inputs.map((input) => new R(input)[method]().toString());
+    const indices = inputs.map((_, i) => i);
+    const result = {
+      kind, method, precision, distinctInputs: inputs.length,
+      endToEnd: latency(indices, expected, (i) => new D(inputs[i])[method]().toString()),
+      preconstructed: latency(indices, expected, (i) => prepared[i][method]().toString()),
+      nodeApi: latency(indices, expected, (i) => native.extended(method, inputs[i], undefined, precision, 4)),
+      canonicalize: latency(inputs, prepared.map((value) => value.valueOf()), native.canonicalize),
+    };
+    console.log(JSON.stringify(result));
+  }
+}
+
+for (const [kind, inputs, count] of slowPaths ? [] : cases) {
   for (const operation of ["sqrt", "sin"]) {
     const run = (Constructor, text) => new Constructor(text)[operation]().toString();
     for (const input of inputs) assert.equal(run(Decimal, input), run(Reference, input), input);

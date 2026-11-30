@@ -98,3 +98,45 @@ test("uncertain compact rounding uses the native result without changing the nei
   assert.deepEqual(call.mock.calls.map(({ arguments: [method, text] }) => [text, method]), [checks[1], checks[3]]);
   assert.equal(new Decimal("1097.5278").div("7").toString(), new Reference("1097.5278").div("7").toString());
 });
+
+test("native sine preserves signed results near large multiples of half pi in all rounding modes", () => {
+  const WorkingReference = Reference.clone({ precision: 125 });
+  const halfPi = new WorkingReference(0).acos();
+  const pivots = [128, 129, 130, 131, 9_872];
+  const inputs = pivots.flatMap((quadrant) => {
+    const center = halfPi.times(quadrant);
+    return ["-1.239812374e-18", "1.239812374e-18", "1.239812374e-43"]
+      .flatMap((delta) => {
+        const angle = center.plus(delta).toFixed(95);
+        return [angle, "-" + angle];
+      });
+  });
+  for (let rounding = 0; rounding <= 8; rounding++) {
+    const D = Decimal.clone({ rounding });
+    const R = Reference.clone({ rounding });
+    for (const text of inputs) {
+      const actual = new D(text).sin();
+      const expected = new R(text).sin();
+      assert.deepEqual([actual.valueOf(), actual.s, actual.e],
+        [expected.valueOf(), expected.s, expected.e], text + " rounding=" + rounding);
+    }
+  }
+});
+
+test("large-angle sine respects the combined exponent and precision limit", () => {
+  for (const precision of [20, 64, 96, 97]) {
+    const D = Decimal.clone({ precision, rounding: Decimal.ROUND_HALF_EVEN });
+    const R = Reference.clone({ precision, rounding: Reference.ROUND_HALF_EVEN });
+    for (const text of ["-1.4198374309127385e+850", `1e+${1_000 - precision}`]) {
+      assert.equal(new D(text).sin().valueOf(), new R(text).sin().valueOf(), text);
+    }
+    assert.throws(() => new D(`1e+${1_001 - precision}`).sin(), RangeError);
+  }
+});
+
+test("large angles bracketing a sine midpoint round to the adjacent values", () => {
+  const below = "10085.084322640225744064546311313258301537767002257645916352480733895694184803620516493993607585716039257";
+  const above = "10085.084322640225744064546311313258301537767002257645916352480733895696184803620516493993607585716039257";
+  assert.equal(new Decimal(below).sin().valueOf(), "0.54123456789012345678");
+  assert.equal(new Decimal(above).sin().valueOf(), "0.54123456789012345679");
+});

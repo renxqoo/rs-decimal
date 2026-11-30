@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
+import { endOfSignificantDigits } from "./representation.js";
 
 const code = readFileSync(new URL("./rs-decimal.wasm", import.meta.url));
 const exports = new WebAssembly.Instance(new WebAssembly.Module(code)).exports;
@@ -12,8 +13,12 @@ const sin = exports.compact_sin;
 const wideSqrt = exports.wide_sqrt;
 const wideSin = exports.wide_sin;
 const wideDecimal = /^-?(?:[1-9][0-9]{0,20}\.[0-9]{1,64}|[1-9][0-9]{15,20}|0\.0{0,5}[1-9][0-9]{0,63})(?![\s\S])/;
-const trailingFractionZeroes = /(?:\.0+|0+)$/;
+const longPlainDecimal = /^-?(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.0{0,5}[1-9][0-9]*)(?![\s\S])/;
 const powersOfTen = Array.from({ length: 16 }, (_, index) => 10 ** index);
+const wideInputCapacity = exports.wide_add_capacity();
+const wideInput = Buffer.from(exports.memory.buffer, exports.wide_add_input(), wideInputCapacity * 2);
+const wideOutput = Buffer.from(exports.memory.buffer, exports.wide_add_output(), exports.wide_add_output_capacity());
+const addWide = exports.wide_add;
 const sum = exports.compact_sum;
 const sumInput = Buffer.from(
   exports.memory.buffer,
@@ -100,9 +105,24 @@ export function compactSin(value) {
 }
 
 export function normalizeWideDecimal(value) {
-  if (typeof value !== "string" || value.length < 16 || value.length > 87 || !wideDecimal.test(value)) return undefined;
-  return value.charCodeAt(value.length - 1) === 48 && value.includes(".")
-    ? value.replace(trailingFractionZeroes, "") : value;
+  if (typeof value !== "string" || value.length < 16 || value.length > wideInputCapacity - 16) return undefined;
+  if (!(value.length <= 87 && wideDecimal.test(value)) &&
+      (value.length <= 21 || !longPlainDecimal.test(value))) return undefined;
+  if (value.charCodeAt(value.length - 1) !== 48) return value;
+  const point = value.indexOf(".");
+  if (point === -1) return value;
+  const end = endOfSignificantDigits(value);
+  return value.slice(0, end === point + 1 ? point : end);
+}
+
+export function widePlus(left, right, precision, rounding) {
+  const leftLength = left.length;
+  const rightLength = right.length;
+  if (leftLength > wideInputCapacity || rightLength > wideInputCapacity) return undefined;
+  if (wideInput.write(left, 0, leftLength, "utf8") !== leftLength ||
+      wideInput.write(right, wideInputCapacity, rightLength, "utf8") !== rightLength) return undefined;
+  const length = addWide(leftLength, rightLength, precision, rounding);
+  return length > 0 ? wideOutput.toString("latin1", 0, length) : undefined;
 }
 
 function unaryDecimal(value, operation) {

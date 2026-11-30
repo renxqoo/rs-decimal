@@ -7,6 +7,9 @@ mod unary;
 #[cfg(any(target_arch = "wasm32", test))]
 mod sum;
 
+#[cfg(target_arch = "wasm32")]
+mod wide;
+
 const LIMIT: i128 = 100_000_000_000_000;
 const TAIL_BASE: u64 = 100_000;
 const POWERS_OF_TEN: [u64; 16] = [

@@ -598,6 +598,11 @@ fn approximate(method: &str, lhs: &Value, rhs: Option<&Value>, context: Context)
             if exponent + context.precision.get() as usize > 1_000 {
                 return Err(DecimalError::OutOfRange);
             }
+            if method == "sin"
+                && let Some(value) = crate::sine::bounded_sine(x, exponent, context)
+            {
+                return Ok(Value::Finite(value));
+            }
             digits += exponent;
         }
     }

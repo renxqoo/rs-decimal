@@ -1,9 +1,9 @@
 import { createRequire } from "node:module";
 import {
   compactDivide, compactMinus, compactPlus, compactSin, compactSqrt, compactSum, compactTimes, formatCompact,
-  normalizeWideDecimal, parseCompact,
+  normalizeWideDecimal, parseCompact, widePlus,
 } from "./compact.js";
-import { coefficientWords, components, foreignDecimalText, formatSignificant } from "./representation.js";
+import { coefficientWords, components, endOfSignificantDigits, foreignDecimalText, formatSignificant } from "./representation.js";
 
 const bindings = createRequire(import.meta.url)("./rs-decimal.node");
 const { ArithmeticOperation, MAX_CHAIN_LITERAL_LENGTH, MAX_CHAIN_STEPS } = bindings;
@@ -23,6 +23,7 @@ const maxDigits = 10000;
 const maxPackedLength = 64 * 1024;
 const exponentLimit = 9e15;
 const defaultNotation = Object.freeze({ toExpNeg: -7, toExpPos: 21 });
+const fixedNotation = Object.freeze({ toExpNeg: -Infinity, toExpPos: Infinity });
 
 function integerInRange(value, min, max, label) {
   if (!Number.isInteger(value) || value < min || value > max) {
@@ -90,7 +91,7 @@ function notation(text, { toExpNeg, toExpPos }) {
     const first = unscaled.search(/[1-9]/);
     exponent = first < 0 ? 0 : (point < 0 ? unsigned.length : point) - first - 1;
     if (exponent > toExpNeg && exponent < toExpPos) return text;
-    digits = first < 0 ? "0" : unscaled.slice(first).replace(/0+$/, "");
+    digits = first < 0 ? "0" : unscaled.slice(first, endOfSignificantDigits(unscaled));
   }
   const sign = negative ? "-" : "";
   if (exponent <= toExpNeg || exponent >= toExpPos) {
@@ -101,6 +102,42 @@ function notation(text, { toExpNeg, toExpPos }) {
   if (point <= 0) return sign + "0." + "0".repeat(-point) + digits;
   if (point >= digits.length) return sign + digits + "0".repeat(point - digits.length);
   return sign + digits.slice(0, point) + "." + digits.slice(point);
+}
+
+function fixedFromCanonical(text, places, rounding) {
+  if (text === "-0") text = "0";
+  const marker = text.indexOf("e");
+  if (marker !== -1) {
+    const exponent = Number(text.slice(marker + 1));
+    if (places !== undefined && (exponent < -places - 1 || exponent >= 10_000)) return undefined;
+    text = notation(text, fixedNotation);
+  }
+  if (places === undefined) return text;
+  const point = text.indexOf(".");
+  if (point === -1) return places === 0 ? text : text + "." + "0".repeat(places);
+  const fraction = text.length - point - 1;
+  if (places >= fraction) return text + "0".repeat(places - fraction);
+
+  const cut = point + places + 1;
+  const negative = text.charCodeAt(0) === 45;
+  const end = places === 0 ? point : cut;
+  const next = text.charCodeAt(cut);
+  const increment = rounding === 0 || rounding === 2 && !negative || rounding === 3 && negative ||
+    rounding >= 4 && (next > 53 || next === 53 && (cut + 1 < text.length || rounding === 4 ||
+      rounding === 6 && (text.charCodeAt(end - 1) & 1) === 1 || rounding === 7 && !negative ||
+      rounding === 8 && negative));
+  if (!increment) return text.slice(0, end);
+
+  const start = Number(negative);
+  let position = end - 1;
+  while (position >= start && (position === point || text.charCodeAt(position) === 57)) position--;
+  if (position > point) {
+    return text.slice(0, position) + String.fromCharCode(text.charCodeAt(position) + 1) + "0".repeat(end - position - 1);
+  }
+  const head = position >= start ? text.slice(0, position) + String.fromCharCode(text.charCodeAt(position) + 1)
+    : (negative ? "-1" : "1");
+  const whole = head + "0".repeat(point - position - 1);
+  return places === 0 ? whole : whole + "." + "0".repeat(places);
 }
 
 export class Decimal {
@@ -332,6 +369,13 @@ export class Decimal {
     if (leftSpecial || rightSpecial) {
       return Decimal.#wrap(Constructor, this.#calculateSpecial(operation, leftSpecial, rightSpecial, other));
     }
+    if (operation === ArithmeticOperation.Plus && typeof left === "string" && typeof other === "string" &&
+        (left.length > MAX_CHAIN_LITERAL_LENGTH || other.length > MAX_CHAIN_LITERAL_LENGTH) && canDefer(Constructor) &&
+        Number.isInteger(precision) && precision >= 1 && precision <= maxDigits &&
+        Number.isInteger(rounding) && rounding >= 0 && rounding <= 8) {
+      const result = widePlus(left, other, precision, rounding);
+      if (result !== undefined) return Decimal.#wrap(Constructor, result);
+    }
     if (
       canDefer(Constructor) && isShortDecimal(other) &&
       (operation !== ArithmeticOperation.Div || other !== "0") &&
@@ -538,7 +582,11 @@ export class Decimal {
       : decimalArgument(places, 0, maxDigits, "Decimal places");
     const checkedRounding = places === undefined ? this.constructor.rounding : decimalArgument(rounding, 0, 8, "Rounding");
     const text = this.#canonical();
-    return specialValue(text) ?? bindings.formatFixed(text, checkedPlaces, checkedRounding);
+    const special = specialValue(text);
+    if (special) return special;
+    const fixed = places !== undefined || Number.isInteger(checkedRounding) && checkedRounding >= 0 && checkedRounding <= 8
+      ? fixedFromCanonical(text, checkedPlaces, checkedRounding) : undefined;
+    return fixed ?? bindings.formatFixed(text, checkedPlaces, checkedRounding);
   }
 
   toExponential(places, rounding = this.constructor.rounding) {
@@ -576,7 +624,9 @@ export class Decimal {
     const text = this.#canonical();
     const output = !signed && text === "-0" ? "0" : text;
     const config = this.constructor[settings] ?? defaultNotation;
-    return (config.toExpNeg !== -7 || config.toExpPos !== 21 || text.length >= maxDigits - 1)
+    const longWhole = text.length > 21 && Math.min(text.length, text.indexOf(".") >>> 0) >
+      (text.charCodeAt(0) === 45 ? 22 : 21);
+    return (config.toExpNeg !== -7 || config.toExpPos !== 21 || longWhole || text.length >= maxDigits - 1)
       && !specialValue(text) ? notation(output, config) : output;
   }
 
