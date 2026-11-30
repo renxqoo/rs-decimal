@@ -30,6 +30,36 @@ test("native square roots compare exact ties and sticky fractions using the requ
   }
 });
 
+test("long operands bracketing a square-root midpoint preserve the last significant digit", () => {
+  const midpoint = 110_000_000_000_000_000_005n;
+  const coefficient = midpoint * midpoint * 10n ** 20n;
+  const operand = (value) => value / 10n ** 60n + "." + (value % 10n ** 60n).toString().padStart(60, "0");
+  assert.equal(new Decimal(operand(coefficient - 1n)).sqrt().valueOf(), "1.1");
+  assert.equal(new Decimal(operand(coefficient)).sqrt().valueOf(), "1.1000000000000000001");
+  assert.equal(new Decimal(operand(coefficient + 1n)).sqrt().valueOf(), "1.1000000000000000001");
+});
+
+test("long plain inputs retain their digits and reduced angles agree with decimal.js", () => {
+  const inputs = [
+    "0.000001000000000000000000000000000000000000000036745123",
+    "0.000000100000000000000000000000000000000000000036745123",
+    "0.31273951490518395112833563892417995742319578098415238754169",
+    "-123.45679012345678901234567890123456789012345678900",
+    "128.00000000000000000000000000123456789012345678900",
+    "-4095.99999999999999999999999999999999999999",
+    "4096.00000000000000000000000000000000000001",
+    "999999999999999999999.12345678901234567890123456789",
+    "4096.00000000000000000000000000000000000000",
+  ];
+  for (const input of inputs) {
+    const actual = new Decimal(input);
+    const expected = new Reference(input);
+    assert.equal(actual.valueOf(), expected.valueOf(), input);
+    assert.equal(actual.sqrt().valueOf(), expected.sqrt().valueOf(), input);
+    assert.equal(actual.sin().valueOf(), expected.sin().valueOf(), input);
+  }
+});
+
 test("arithmetic and formatting agree across compact, wide, reduced angles and special values", () => {
   const inputs = [
     "0", "-0", "0.01", "0.0099999999999", "0.100000000000000000000000000001",

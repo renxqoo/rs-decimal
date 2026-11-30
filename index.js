@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import {
   compactDivide, compactMinus, compactPlus, compactSin, compactSqrt, compactSum, compactTimes, formatCompact,
-  normalizeWideFraction, parseCompact,
+  normalizeWideDecimal, parseCompact,
 } from "./compact.js";
 import { coefficientWords, components, foreignDecimalText, formatSignificant } from "./representation.js";
 
@@ -143,7 +143,7 @@ export class Decimal {
       }
     }
     const literal = deferred
-      ? (isShortDecimal(operand) ? operand : normalizeWideFraction(operand))
+      ? (isShortDecimal(operand) ? operand : normalizeWideDecimal(operand))
       : undefined;
     this.#value = literal ?? bindings.canonicalize(operand);
   }

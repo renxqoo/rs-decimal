@@ -9,10 +9,11 @@ const tailBase = 100_000;
 const divide = exports.compact_divide;
 const sqrt = exports.compact_sqrt;
 const sin = exports.compact_sin;
-const fractionSqrt = exports.fraction_sqrt;
-const fractionSin = exports.fraction_sin;
-const wideFraction = /^-?0\.[1-9][0-9]{14,29}(?![\s\S])/;
-const trailingZeroes = /0+$/;
+const wideSqrt = exports.wide_sqrt;
+const wideSin = exports.wide_sin;
+const wideDecimal = /^-?(?:[1-9][0-9]{0,20}\.[0-9]{1,64}|[1-9][0-9]{15,20}|0\.0{0,5}[1-9][0-9]{0,63})(?![\s\S])/;
+const trailingFractionZeroes = /(?:\.0+|0+)$/;
+const powersOfTen = Array.from({ length: 16 }, (_, index) => 10 ** index);
 const sum = exports.compact_sum;
 const sumInput = Buffer.from(
   exports.memory.buffer,
@@ -89,32 +90,54 @@ export function compactDivide(left, right) {
 }
 
 export function compactSqrt(value) {
-  const accepted = typeof value === "number" ? sqrt(value) : unaryFraction(value, fractionSqrt);
+  const accepted = typeof value === "number" ? sqrt(value) : unaryDecimal(value, wideSqrt);
   return accepted ? formatOutput() : undefined;
 }
 
 export function compactSin(value) {
-  const accepted = typeof value === "number" ? sin(value) : unaryFraction(value, fractionSin);
+  const accepted = typeof value === "number" ? sin(value) : unaryDecimal(value, wideSin);
   return accepted ? formatOutput() : undefined;
 }
 
-export function normalizeWideFraction(value) {
-  if (typeof value !== "string" || value.length < 17 || value.length > 33 || !wideFraction.test(value)) return undefined;
-  return value.charCodeAt(value.length - 1) === 48 ? value.replace(trailingZeroes, "") : value;
+export function normalizeWideDecimal(value) {
+  if (typeof value !== "string" || value.length < 16 || value.length > 87 || !wideDecimal.test(value)) return undefined;
+  return value.charCodeAt(value.length - 1) === 48 && value.includes(".")
+    ? value.replace(trailingFractionZeroes, "") : value;
 }
 
-function unaryFraction(value, operation) {
-  if (typeof value !== "string" || value.length < 18 || value.length > 33) return false;
+function unaryDecimal(value, operation) {
+  if (typeof value !== "string" || value.length < 16 || value.length > 87) return false;
   const negative = value.charCodeAt(0) === 45;
-  const start = negative ? 3 : 2;
-  if (value.charCodeAt(start - 2) !== 48 || value.charCodeAt(start - 1) !== 46) return false;
+  const start = Number(negative);
+  if (value.charCodeAt(start) === 48) {
+    let first = start + 2;
+    while (value.charCodeAt(first) === 48) first++;
+    return unaryDigits(value, first, start + 1 - first, negative, operation);
+  }
+  if (value.includes("e")) return false;
+  const point = value.indexOf(".", start);
+  if (point < 0) return unaryDigits(value, start, value.length - start - 1, negative, operation);
+  const integerDigits = point - start;
+  const span = start + 16;
+  if (integerDigits < 15 && value.length >= span) {
+    const scale = powersOfTen[15 - integerDigits];
+    const whole = Number(value.slice(start, point));
+    const head = whole * scale + Number(value.slice(point + 1, span));
+    const end = Math.min(value.length, span + 15);
+    const tail = Number(value.slice(span, end)) * powersOfTen[span + 15 - end];
+    return operation(negative ? -head : head, tail, integerDigits - 1);
+  }
+  const digits = value.slice(start, point) + value.slice(point + 1, start + 31);
+  return unaryDigits(digits, 0, integerDigits - 1, negative, operation);
+}
+
+function unaryDigits(value, start, exponent, negative, operation) {
+  const end = Math.min(value.length, start + 30);
+  if (end - start < 15 || exponent < -6 || exponent > 20) return false;
   const split = start + 15;
-  const digits = value.length - split;
-  if (digits < 1 || digits > 15) return false;
   const head = Number(value.slice(start, split));
-  const tail = Number(value.slice(split));
-  if (!Number.isSafeInteger(head) || !Number.isSafeInteger(tail)) return false;
-  return operation(negative ? -head : head, tail, digits);
+  const tail = Number(value.slice(split, end)) * powersOfTen[start + 30 - end];
+  return operation(negative ? -head : head, tail, exponent);
 }
 
 function formatOutput() {

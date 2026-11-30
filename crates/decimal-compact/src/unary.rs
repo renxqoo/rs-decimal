@@ -43,11 +43,14 @@ impl DoubleDouble {
 
     #[inline(always)]
     fn from_decimal(coefficient: u64, scale: u32) -> Self {
-        let numerator = coefficient as f64;
-        let denominator = POWERS_OF_TEN[scale as usize] as f64;
-        let high = numerator / denominator;
+        Self::new(coefficient as f64, 0.0).divided(pow10(scale as usize))
+    }
+
+    #[inline(always)]
+    fn divided(self, denominator: f64) -> Self {
+        let high = self.high / denominator;
         let product = exact_product(high, denominator);
-        let low = ((numerator - product.high) - product.low) / denominator;
+        let low = ((self.high - product.high) + (self.low - product.low)) / denominator;
         Self::new(high, low)
     }
 }
@@ -107,6 +110,11 @@ fn pow10(exponent: usize) -> f64 {
 }
 
 fn rounded_output(value: DoubleDouble, negative: bool) -> bool {
+    round_with_margin(value, negative, 0.000_01)
+}
+
+#[inline]
+fn round_with_margin(value: DoubleDouble, negative: bool, margin: f64) -> bool {
     if value.high == 0.0 {
         return store_result(0, 0, 5, negative);
     }
@@ -140,7 +148,7 @@ fn rounded_output(value: DoubleDouble, negative: bool) -> bool {
     let shifted = fraction * TAIL_BASE as f64 + 0.5;
     let mut tail = shifted as u64;
     let error_margin = shifted - tail as f64;
-    if !(0.000_01..0.999_99).contains(&error_margin) {
+    if !(margin..1.0 - margin).contains(&error_margin) {
         return false;
     }
     if tail == TAIL_BASE {
@@ -188,17 +196,23 @@ fn solve_sqrt(value: DoubleDouble) -> bool {
 pub extern "C" fn compact_sin(packed: f64) -> bool {
     let (coefficient, scale) = unpack(packed);
     let absolute = coefficient.unsigned_abs();
-    if i128::from(absolute) >= LIMIT || absolute > 128 * POWERS_OF_TEN[scale as usize] {
+    if i128::from(absolute) >= LIMIT || absolute > 4096 * POWERS_OF_TEN[scale as usize] {
         return false;
     }
-    let value = DoubleDouble::from_decimal(absolute, scale);
-    if absolute <= POWERS_OF_TEN[scale as usize] {
-        return rounded_output(solve_sin(value), coefficient < 0);
+    sine(DoubleDouble::from_decimal(absolute, scale), coefficient < 0)
+}
+
+fn sine(value: DoubleDouble, negative: bool) -> bool {
+    if value.high <= 1.0 {
+        return rounded_output(solve_sin(value), negative);
+    }
+    if value.high > 4096.0 {
+        return false;
     }
     let quadrant = (value.high * core::f64::consts::FRAC_2_PI + 0.5) as u32;
     let residual = value.sum(HALF_PI.scaled(-f64::from(quadrant)));
     let cosine = quadrant & 1 != 0;
-    let negative = (coefficient < 0) ^ (quadrant & 2 != 0) ^ (!cosine && residual.high < 0.0);
+    let negative = negative ^ (quadrant & 2 != 0) ^ (!cosine && residual.high < 0.0);
     let magnitude = if cosine {
         let square = residual.product(residual);
         DoubleDouble::new(1.0, 0.0).sum(square.product(polynomial(square, &COSINE_COEFFICIENTS)))
@@ -209,7 +223,7 @@ pub extern "C" fn compact_sin(packed: f64) -> bool {
             residual
         })
     };
-    magnitude.high >= 0.01 && rounded_output(magnitude, negative)
+    magnitude.high >= 0.01 && round_with_margin(magnitude, negative, 0.000_02)
 }
 
 #[inline(always)]
@@ -223,33 +237,44 @@ fn solve_sin(value: DoubleDouble) -> DoubleDouble {
 
 #[inline(always)]
 fn polynomial(square: DoubleDouble, coefficients: &[DoubleDouble; 12]) -> DoubleDouble {
-    let mut result = coefficients[11];
-    for coefficient in coefficients[..11].iter().rev() {
+    let mut tail = coefficients[11].high;
+    for coefficient in coefficients[6..11].iter().rev() {
+        tail = tail * square.high + coefficient.high;
+    }
+    let mut result = DoubleDouble::new(tail, 0.0);
+    for coefficient in coefficients[..6].iter().rev() {
         result = result.product(square).sum(*coefficient);
     }
     result
 }
 
 #[inline(always)]
-fn wide_fraction(head: u64, tail: u64, digits: u32) -> Option<DoubleDouble> {
+fn wide_decimal(head: u64, tail: u64, exponent: i32) -> Option<DoubleDouble> {
     if !(100_000_000_000_000..1_000_000_000_000_000).contains(&head)
-        || !(1..=15).contains(&digits)
-        || tail >= POWERS_OF_TEN[digits as usize]
+        || tail >= POWERS_OF_TEN[15]
+        || !(-6..=20).contains(&exponent)
     {
         return None;
     }
-    let leading = DoubleDouble::from_decimal(head, 15);
-    let fraction = tail as f64 / pow10(digits as usize) / pow10(15);
-    Some(leading.sum(DoubleDouble::new(fraction, 0.0)))
+    let scale = (14 - exponent).clamp(0, 15);
+    let denominator = pow10(scale as usize);
+    let leading = DoubleDouble::new(head as f64, 0.0).divided(denominator);
+    let fraction = tail as f64 / pow10(15) / denominator;
+    let value = leading.sum(DoubleDouble::new(fraction, 0.0));
+    Some(match exponent + scale - 14 {
+        shift @ ..0 => value.divided(pow10(-shift as usize)),
+        0 => value,
+        shift => value.scaled(pow10(shift as usize)),
+    })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn fraction_sqrt(head: f64, tail: f64, digits: u32) -> bool {
-    wide_fraction(head as u64, tail as u64, digits).is_some_and(solve_sqrt)
+pub extern "C" fn wide_sqrt(head: f64, tail: f64, exponent: i32) -> bool {
+    wide_decimal(head as u64, tail as u64, exponent).is_some_and(solve_sqrt)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn fraction_sin(head: f64, tail: f64, digits: u32) -> bool {
-    wide_fraction(head.abs() as u64, tail as u64, digits)
-        .is_some_and(|value| rounded_output(solve_sin(value), head < 0.0))
+pub extern "C" fn wide_sin(head: f64, tail: f64, exponent: i32) -> bool {
+    wide_decimal(head.abs() as u64, tail as u64, exponent)
+        .is_some_and(|value| sine(value, head < 0.0))
 }

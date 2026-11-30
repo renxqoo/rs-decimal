@@ -13,7 +13,6 @@ const cases = [
     inputs: ["0.1", "0.2"],
     vary: (index) => [String(index + 13) + ".1", String(index + 4) + ".2"],
     run: (D, [a, b]) => new D(a).plus(b).toString(),
-    pack: ([a, b]) => a + "\n+" + b,
     native: ({ calculatePair, ArithmeticOperation }, [a, b]) => calculatePair(a, b, ArithmeticOperation.Plus, 20, 4),
   },
   {
