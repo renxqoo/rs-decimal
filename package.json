@@ -12,7 +12,7 @@
   "scripts": {
     "build": "bun scripts/build-native.js",
     "test": "bun test test",
-    "test:upstream": "bun --no-env-file decimal.js/test/test.js",
+    "test:upstream": "node scripts/test-upstream.js",
     "bench": "bun scripts/bench.js"
   },
   "devDependencies": {

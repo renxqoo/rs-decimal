@@ -481,7 +481,14 @@ fn finite(value: Value) -> Result<Decimal> {
 fn hyperbolic_tangent(value: Value, context: Context) -> Result<Value> {
     match &value {
         Value::Finite(number) if number.is_zero() => Ok(value),
-        Value::Finite(_) => {
+        Value::Finite(number) => {
+            let magnitude = number.0.abs();
+            if magnitude > BigDecimal::from(24_000) {
+                return Err(DecimalError::OutOfRange);
+            }
+            if magnitude >= BigDecimal::from(23_000) {
+                return Value::parse(if number.is_negative() { "-1" } else { "1" });
+            }
             let working = working_context(context, 7, Rounding::Down)?;
             let numerator = finite(approximate("sinh", &value, None, working)?)?;
             let denominator = finite(approximate("cosh", &value, None, working)?)?;
@@ -523,7 +530,7 @@ fn inverse_circular(method: &str, value: Value, context: Context) -> Result<Valu
         let magnitude = number.0.abs();
         let one = Decimal::parse("1")?;
         let use_decimal_working_precision = if method == "asin" {
-            !number.is_zero() && adjusted_exponent(&number.0) > -MAX_EXPONENT
+            !number.is_zero() && adjusted_exponent(&number.0) >= -MAX_EXPONENT / 2
         } else {
             magnitude > BigDecimal::new(BigInt::from(99), 2)
         };

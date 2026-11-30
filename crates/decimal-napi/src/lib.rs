@@ -1,4 +1,4 @@
-use napi::{Env, Error, JsRangeError, JsTypeError, Result, Status, bindgen_prelude::ClassInstance};
+use napi::{Env, Error, JsRangeError, JsTypeError, Result, Status};
 use napi_derive::napi;
 use rs_decimal_core::{
     ChargeError, Context, Decimal, DecimalError, Rounding,
@@ -28,64 +28,6 @@ impl ArithmeticOperation {
             Self::Times => lhs.times(rhs, context),
             Self::Div => lhs.div(rhs, context),
         }
-    }
-}
-
-#[napi]
-pub struct NativeDecimal {
-    value: Decimal,
-}
-
-#[napi]
-impl NativeDecimal {
-    #[napi(constructor)]
-    pub fn new(env: Env, input: String) -> Result<Self> {
-        js_result(env, Decimal::parse(&input).map(Self::from))
-    }
-
-    #[napi]
-    pub fn calculate(
-        &self,
-        env: Env,
-        other: ClassInstance<NativeDecimal>,
-        operation: ArithmeticOperation,
-        precision: u32,
-        rounding: u32,
-    ) -> Result<Self> {
-        js_result(
-            env,
-            context(precision, rounding)
-                .and_then(|context| operation.apply(&self.value, &other.as_ref().value, context))
-                .map(Self::from),
-        )
-    }
-
-    #[napi]
-    pub fn sum(
-        env: Env,
-        values: Vec<ClassInstance<NativeDecimal>>,
-        precision: u32,
-        rounding: u32,
-    ) -> Result<Self> {
-        js_result(
-            env,
-            context(precision, rounding)
-                .and_then(|context| {
-                    Decimal::sum(values.iter().map(|entry| &entry.as_ref().value), context)
-                })
-                .map(Self::from),
-        )
-    }
-
-    #[napi]
-    pub fn stringify(&self) -> String {
-        self.value.to_wire_string()
-    }
-}
-
-impl From<Decimal> for NativeDecimal {
-    fn from(value: Decimal) -> Self {
-        Self { value }
     }
 }
 

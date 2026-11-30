@@ -173,6 +173,25 @@ test("directed rounding sees a tiny term on the correct side of its anchor", () 
   }
 });
 
+test("inverse sine accepts tiny operands whose square is below the supported exponent range", () => {
+  for (const rounding of [Decimal.ROUND_HALF_UP, Decimal.ROUND_CEIL, Decimal.ROUND_FLOOR]) {
+    const D = Decimal.clone({ rounding });
+    const R = Reference.clone({ rounding });
+    for (const input of ["1e-6000", "-1e-6000", "9e-10000"]) {
+      assert.equal(new D(input).asin().valueOf(), new R(input).asin().valueOf());
+    }
+  }
+});
+
+test("hyperbolic tangent stays finite when sinh and cosh exceed the exponent limit", () => {
+  for (const rounding of [Decimal.ROUND_HALF_UP, Decimal.ROUND_CEIL, Decimal.ROUND_FLOOR]) {
+    const D = Decimal.clone({ rounding });
+    assert.equal(new D("24000").tanh().valueOf(), "1");
+    assert.equal(new D("-24000").tanh().valueOf(), "-1");
+    assert.throws(() => new D("24001").tanh(), RangeError);
+  }
+});
+
 test("rounded inputs near trigonometric endpoints follow installed decimal.js", () => {
   const cases = [
     ["0.99999999999999868223412295295601374665", "asin", { precision: 38, rounding: 4 }],

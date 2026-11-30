@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Decimal from "../index.js";
-import ReferenceDecimal from "../decimal.js/decimal.mjs";
+import ReferenceDecimal from "decimal.js";
 
 const cases = [
   {
@@ -14,7 +14,7 @@ const cases = [
     vary: (index) => [String(index + 13) + ".1", String(index + 4) + ".2"],
     run: (D, [a, b]) => new D(a).plus(b).toString(),
     pack: ([a, b]) => a + "\n+" + b,
-    native: (_N, [a, b], operation) => a.calculate(b, operation.Plus, 20, 4),
+    native: ({ calculatePair, ArithmeticOperation }, [a, b]) => calculatePair(a, b, ArithmeticOperation.Plus, 20, 4),
   },
   {
     operation: "chain",
@@ -24,8 +24,11 @@ const cases = [
     vary: (index) => [String(index + 1097) + ".5278", "12.3457", "3.09", String(7 + index % 13)],
     run: (D, [a, b, c, d]) => new D(a).plus(b).times(c).div(d).toString(),
     pack: ([a, b, c, d]) => a + "\n+" + b + "\n*" + c + "\n/" + d,
-    native: (_N, [a, b, c, d], operation) => a.calculate(b, operation.Plus, 20, 4)
-      .calculate(c, operation.Times, 20, 4).calculate(d, operation.Div, 20, 4),
+    native: ({ calculatePair, ArithmeticOperation }, [a, b, c, d]) => {
+      const subtotal = calculatePair(a, b, ArithmeticOperation.Plus, 20, 4);
+      const product = calculatePair(subtotal, c, ArithmeticOperation.Times, 20, 4);
+      return calculatePair(product, d, ArithmeticOperation.Div, 20, 4);
+    },
   },
   {
     operation: "sum",
@@ -35,7 +38,8 @@ const cases = [
     vary: (caseIndex) => Array.from({ length: 128 }, (_, index) =>
       String(index + caseIndex + 1) + ".12345"),
     run: (D, inputs) => D.sum(...inputs).toString(),
-    native: (N, operands) => N.sum(operands, 20, 4),
+    pack: (inputs) => inputs.join("\n"),
+    native: ({ sumStrings }, packed) => sumStrings(packed, 20, 4),
   },
 ];
 
@@ -84,27 +88,20 @@ function rustTimings(operation, count, inputs, expected) {
 }
 
 function breakdown(benchmark, expected) {
-  const { ArithmeticOperation, formatChain, NativeDecimal } = createRequire(import.meta.url)("../rs-decimal.node");
+  const bindings = createRequire(import.meta.url)("../rs-decimal.node");
   const { operation, iterations, inputs, native, pack } = benchmark;
-  const prepare = () => inputs.map((input) => new NativeDecimal(input));
-  const operands = prepare();
-  const stored = native(NativeDecimal, operands, ArithmeticOperation);
-  const format = () => stored.stringify();
-
   const rust = rustTimings(operation, iterations, inputs, expected);
-  const binding = [
-    medianTime(prepare, iterations),
-    medianTime(() => native(NativeDecimal, operands, ArithmeticOperation), iterations),
-    medianTime(format, iterations, expected),
-    medianTime(() => native(NativeDecimal, prepare(), ArithmeticOperation).stringify(), iterations, expected),
-  ];
   console.log("  path              parse       compute     format      total      µs/op");
   console.log("  standalone Rust    " + rust.join("       "));
-  console.log("  per-object N-API   " + binding.join("       "));
-  if (pack) {
+  const canonicalize = medianTime(() => inputs.map(bindings.canonicalize), iterations);
+  const operand = operation === "sum" ? pack(inputs) : inputs;
+  const stateless = medianTime(() => native(bindings, operand), iterations, expected);
+  console.log("  Node-API canonicalize: " + canonicalize + " µs/op");
+  console.log("  Node-API parse, calculate and format: " + stateless + " µs/op");
+  if (operation === "chain") {
     const program = pack(inputs);
-    const fused = medianTime(() => formatChain(program, 20, 4), iterations, expected);
-    console.log("  one Node-API call with prepacked inputs: " + fused + " µs/op");
+    const fused = medianTime(() => bindings.formatChain(program, 20, 4), iterations, expected);
+    console.log("  Node-API fused chain with prepacked inputs: " + fused + " µs/op");
   }
 }
 

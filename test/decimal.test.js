@@ -113,15 +113,6 @@ test("rejects a binary floating-point operand in arithmetic and summation", () =
   assert.throws(() => Decimal.sum("0.1", 0.2), TypeError);
 });
 
-test("rejects unwrapped native objects at the public constructor and arithmetic boundary", () => {
-  const { ArithmeticOperation, NativeDecimal } = createRequire(import.meta.url)("../rs-decimal.node");
-  const raw = new NativeDecimal("1");
-  assert.throws(() => new Decimal(raw), { name: "Error" });
-  assert.throws(() => new Decimal(Object.create(NativeDecimal.prototype)), { name: "Error" });
-  assert.throws(() => new Decimal("0.1").plus(raw), { name: "Error" });
-  assert.throws(() => raw.calculate({}, ArithmeticOperation.Plus, 20, 4));
-});
-
 test("validates the precision and rounding settings before creating a constructor", () => {
   assert.throws(() => Decimal.clone({ precision: 0 }), RangeError);
   assert.throws(() => Decimal.clone({ precision: 10001 }), RangeError);
@@ -190,6 +181,13 @@ test("text arithmetic and comparison preserve decimal parser errors", () => {
 test("batch sums report the first invalid operand in input order", () => {
   assert.throws(() => Decimal.sum("1e10001", 0.5), RangeError);
   assert.throws(() => Decimal.sum(0.5, "1e10001"), TypeError);
+});
+
+test("hypot reports the first invalid operand unless an earlier infinity settles the result", () => {
+  assert.throws(() => Decimal.hypot("1e10001", 0.5), RangeError);
+  assert.throws(() => Decimal.hypot("not decimal", 0.5), { name: "Error" });
+  assert.throws(() => Decimal.hypot(0.5, "1e10001"), TypeError);
+  assert.equal(Decimal.hypot("Infinity", 0.5).valueOf(), "Infinity");
 });
 
 test("a short arithmetic chain rounds each operation and formats through the fused binding", (t) => {

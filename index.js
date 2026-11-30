@@ -233,9 +233,9 @@ export class Decimal {
     const operands = [];
     for (const value of values) {
       const operand = Decimal.#wire(value);
-      operands.push(operand);
       const special = specialValue(operand);
-      if (special === "Infinity" || special === "-Infinity") break;
+      if (special === "Infinity" || special === "-Infinity") return Decimal.#wrap(this, "Infinity");
+      operands.push(special ?? bindings.canonicalize(operand));
     }
     return Decimal.#wrap(this, bindings.hypot(operands, this.precision, this.rounding));
   }
